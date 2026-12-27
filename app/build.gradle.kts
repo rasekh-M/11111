@@ -10,8 +10,8 @@ android {
         applicationId = "com.rasekh.shortsmanager"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "3.0.0"
     }
 
     compileOptions {
@@ -27,4 +27,6 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Bundled on-device OCR; recognition runs locally without an API key.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

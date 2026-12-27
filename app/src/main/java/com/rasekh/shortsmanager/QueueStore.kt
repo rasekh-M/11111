@@ -61,11 +61,48 @@ object QueueStore {
     fun updateSchedule(c: Context, id: String, at: Long) {
         save(c, all(c).map { if (it.id == id) it.copy(scheduledAt = at) else it })
     }
+    // Night pause: local device time, daily from 00:00 (inclusive) to 07:00 (exclusive).
+    fun nextAllowedTime(timeMillis: Long): Long {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = timeMillis }
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        if (hour < 7) {
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 7)
+            cal.set(java.util.Calendar.MINUTE, 0)
+            cal.set(java.util.Calendar.SECOND, 0)
+            cal.set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
+
+    // Adds elapsed publishing time while excluding the nightly 00:00-07:00 pause.
+    fun addActiveMillis(startMillis: Long, durationMillis: Long): Long {
+        var cursor = nextAllowedTime(startMillis)
+        var remaining = durationMillis.coerceAtLeast(0L)
+        while (remaining > 0L) {
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = cursor }
+            cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+            cal.set(java.util.Calendar.MINUTE, 0)
+            cal.set(java.util.Calendar.SECOND, 0)
+            cal.set(java.util.Calendar.MILLISECOND, 0)
+            val midnight = cal.timeInMillis
+            val availableToday = midnight + 24L * 3_600_000L - cursor
+            if (remaining <= availableToday) {
+                cursor += remaining
+                remaining = 0L
+            } else {
+                remaining -= availableToday
+                cursor = nextAllowedTime(midnight + 24L * 3_600_000L)
+            }
+        }
+        return nextAllowedTime(cursor)
+    }
+
     fun scheduleAll(c: Context, firstAt: Long, intervalHours: Long) {
-        var next = firstAt
+        var next = nextAllowedTime(firstAt)
+        val intervalMillis = intervalHours.coerceIn(1, 168) * 3_600_000L
         val updated = all(c).map { item ->
             if (item.status == "در صف" || item.status == "منتظر بازشدن گوشی") {
-                item.copy(scheduledAt = next).also { next += intervalHours.coerceIn(1, 168) * 3_600_000L }
+                item.copy(scheduledAt = next).also { next = addActiveMillis(next, intervalMillis) }
             } else item
         }
         save(c, updated)

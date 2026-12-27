@@ -13,6 +13,15 @@ import java.util.concurrent.TimeUnit
 class ScheduleWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     override suspend fun doWork(): Result {
         val item = QueueStore.next(applicationContext) ?: return Result.success()
+        val now = System.currentTimeMillis()
+        val allowedNow = QueueStore.nextAllowedTime(now)
+        if (allowedNow > now) {
+            // If Android wakes the worker during quiet hours, preserve the remaining wait.
+            val correctedDue = QueueStore.nextAllowedTime(maxOf(now, item.scheduledAt))
+            QueueStore.updateSchedule(applicationContext, item.id, correctedDue)
+            scheduleNext(applicationContext)
+            return Result.success()
+        }
         QueueStore.setPending(applicationContext, item.id)
         val km = applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (km.isKeyguardLocked) {
@@ -27,7 +36,9 @@ class ScheduleWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     companion object {
         fun scheduleNext(c: Context) {
             val item = QueueStore.next(c) ?: return
-            val due = if (item.scheduledAt > 0L) item.scheduledAt else System.currentTimeMillis()
+            val rawDue = if (item.scheduledAt > 0L) item.scheduledAt else System.currentTimeMillis()
+            val due = QueueStore.nextAllowedTime(rawDue)
+            if (due != rawDue) QueueStore.updateSchedule(c, item.id, due)
             val delay = (due - System.currentTimeMillis()).coerceAtLeast(0L)
             val req = OneTimeWorkRequestBuilder<ScheduleWorker>()
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS).build()
